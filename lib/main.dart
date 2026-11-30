@@ -4,8 +4,8 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
 
-// URL centralizada do backend no Render //https://analise-credito-67vk.onrender.com 
-const String kBaseUrl = 'http://127.0.0.1:8000'; 
+// URL centralizada do backend no Render 
+const String kBaseUrl = 'https://analise-credito-67vk.onrender.com'; 
 
 void main() {
   runApp(const AnalisadorApp());
