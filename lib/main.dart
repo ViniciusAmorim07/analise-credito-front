@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'dart:async';
 
-// URL centralizada do backend no Render
-const String kBaseUrl = 'https://analise-credito-67vk.onrender.com';
+// URL centralizada do backend no Render //https://analise-credito-67vk.onrender.com 
+const String kBaseUrl = 'http://127.0.0.1:8000'; 
 
 void main() {
   runApp(const AnalisadorApp());
@@ -257,12 +258,15 @@ class TelaAnalisador extends StatefulWidget {
 
 class _TelaAnalisadorState extends State<TelaAnalisador> {
   final TextEditingController _cpfController = TextEditingController();
+  Timer? _pollingTimer;
   bool _isLoading = false;
+  String? _statusProgresso;
   Map<String, dynamic>? _resultado;
   String? _erro;
 
   @override
   void dispose() {
+    _pollingTimer?.cancel();
     _cpfController.dispose();
     super.dispose();
   }
@@ -278,8 +282,10 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
       return;
     }
 
+    _pollingTimer?.cancel();
     setState(() {
       _isLoading = true;
+      _statusProgresso = 'Verificando base de dados...';
       _erro = null;
       _resultado = null;
     });
@@ -306,13 +312,20 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
         if (jsonResponse.containsKey('erro')) {
           setState(() {
             _erro = jsonResponse['erro'];
-            _resultado = null;
             _isLoading = false;
+            _statusProgresso = null;
           });
+        } else if (jsonResponse['status'] == 'PROCESSANDO') {
+          setState(() {
+            _statusProgresso =
+                'Consultando birôs e tribunais na Relinq...\n(Em momentos de lentidão externa, pode levar até 3 minutos)';
+          });
+          _iniciarAcompanhamento(cpf);
         } else {
           setState(() {
             _resultado = jsonResponse;
             _isLoading = false;
+            _statusProgresso = null;
           });
         }
       } else {
@@ -320,14 +333,57 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
         setState(() {
           _erro = 'Erro no servidor (${response.statusCode}): $erroBody';
           _isLoading = false;
+          _statusProgresso = null;
         });
       }
     } catch (e) {
       setState(() {
         _erro = 'Erro de conexão: Verifique se a API está online.';
         _isLoading = false;
+        _statusProgresso = null;
       });
     }
+  }
+
+  void _iniciarAcompanhamento(String cpf) {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (timer) async {
+      try {
+        final resp = await http.get(
+          Uri.parse('$kBaseUrl/status-cpf/$cpf'),
+          headers: {"Authorization": "Bearer ${widget.token}"},
+        );
+
+        if (resp.statusCode == 401) {
+          timer.cancel();
+          widget.onLogout();
+          return;
+        }
+
+        if (resp.statusCode != 200) return;
+
+        final jsonResponse = jsonDecode(utf8.decode(resp.bodyBytes));
+
+        if (jsonResponse['status'] == 'CONCLUIDO') {
+          timer.cancel();
+          if (!mounted) return;
+          setState(() {
+            _resultado = jsonResponse;
+            _isLoading = false;
+            _statusProgresso = null;
+          });
+        } else if (jsonResponse['status'] == 'ERRO') {
+          timer.cancel();
+          if (!mounted) return;
+          setState(() {
+            _erro = jsonResponse['erro'] ?? 'Falha ao consultar a Relinq.';
+            _isLoading = false;
+            _statusProgresso = null;
+          });
+        }
+      } catch (_) {
+        // Ignora oscilações momentâneas de rede e tenta no próximo ciclo de 4s
+      }
+    });
   }
 
   @override
@@ -441,6 +497,16 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
                     textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
+
+                if (_isLoading && _statusProgresso != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _statusProgresso!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.orange.shade300, fontSize: 13),
+                  ),
+                ],
+
                 const SizedBox(height: 40),
 
                 if (_erro != null)
@@ -462,10 +528,12 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
                   const SizedBox(height: 25),
                   OutlinedButton.icon(
                     onPressed: () {
+                      _pollingTimer?.cancel();
                       setState(() {
                         _cpfController.clear();
                         _resultado = null;
                         _erro = null;
+                        _statusProgresso = null;
                       });
                     },
                     icon: const Icon(Icons.refresh, color: Colors.orange),
@@ -494,7 +562,6 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
 
     return Column(
       children: [
-        // Aviso quando o CPF já foi consultado nos últimos 60 dias (custo R$ 0,00)
         if (bloqueio60d != null && bloqueio60d['ativo'] == true)
           Container(
             width: 550,
