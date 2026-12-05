@@ -4,8 +4,8 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
 
-// URL centralizada do backend no Render 
-const String kBaseUrl = 'https://analise-credito-67vk.onrender.com'; 
+// URL centralizada do backend no Render https://analise-credito-67vk.onrender.com
+const String kBaseUrl = 'https://analise-credito-67vk.onrender.com';
 
 void main() {
   runApp(const AnalisadorApp());
@@ -21,11 +21,13 @@ class AnalisadorApp extends StatefulWidget {
 class _AnalisadorAppState extends State<AnalisadorApp> {
   String? _token;
   Map<String, dynamic>? _usuario;
+  Map<String, dynamic>? _saldo;
 
-  void _aoLogar(String token, Map<String, dynamic> usuario) {
+  void _aoLogar(String token, Map<String, dynamic> usuario, Map<String, dynamic>? saldo) {
     setState(() {
       _token = token;
       _usuario = usuario;
+      _saldo = saldo;
     });
   }
 
@@ -33,6 +35,7 @@ class _AnalisadorAppState extends State<AnalisadorApp> {
     setState(() {
       _token = null;
       _usuario = null;
+      _saldo = null;
     });
   }
 
@@ -51,6 +54,7 @@ class _AnalisadorAppState extends State<AnalisadorApp> {
           : TelaAnalisador(
               token: _token!,
               usuario: _usuario!,
+              saldoInicial: _saldo,
               onLogout: _aoSair,
             ),
     );
@@ -61,7 +65,7 @@ class _AnalisadorAppState extends State<AnalisadorApp> {
 // 1. TELA DE LOGIN
 // ============================================================================
 class LoginScreen extends StatefulWidget {
-  final Function(String token, Map<String, dynamic> usuario) onLoginSuccess;
+  final Function(String token, Map<String, dynamic> usuario, Map<String, dynamic>? saldo) onLoginSuccess;
 
   const LoginScreen({super.key, required this.onLoginSuccess});
 
@@ -107,7 +111,14 @@ class _LoginScreenState extends State<LoginScreen> {
       final data = jsonDecode(utf8.decode(response.bodyBytes));
 
       if (response.statusCode == 200) {
-        widget.onLoginSuccess(data["token"], Map<String, dynamic>.from(data["usuario"]));
+        final saldoMap = data["saldo"] != null
+            ? Map<String, dynamic>.from(data["saldo"])
+            : null;
+        widget.onLoginSuccess(
+          data["token"],
+          Map<String, dynamic>.from(data["usuario"]),
+          saldoMap,
+        );
       } else {
         setState(() {
           _erro = data["detail"] ?? "Falha ao autenticar.";
@@ -243,12 +254,14 @@ class _LoginScreenState extends State<LoginScreen> {
 class TelaAnalisador extends StatefulWidget {
   final String token;
   final Map<String, dynamic> usuario;
+  final Map<String, dynamic>? saldoInicial;
   final VoidCallback onLogout;
 
   const TelaAnalisador({
     super.key,
     required this.token,
     required this.usuario,
+    this.saldoInicial,
     required this.onLogout,
   });
 
@@ -262,7 +275,14 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
   bool _isLoading = false;
   String? _statusProgresso;
   Map<String, dynamic>? _resultado;
+  Map<String, dynamic>? _saldoAtual;
   String? _erro;
+
+  @override
+  void initState() {
+    super.initState();
+    _saldoAtual = widget.saldoInicial;
+  }
 
   @override
   void dispose() {
@@ -308,6 +328,10 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
 
       if (response.statusCode == 200) {
         var jsonResponse = jsonDecode(utf8.decode(response.bodyBytes));
+
+        if (jsonResponse['saldo'] != null) {
+          _saldoAtual = Map<String, dynamic>.from(jsonResponse['saldo']);
+        }
 
         if (jsonResponse.containsKey('erro')) {
           setState(() {
@@ -367,6 +391,9 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
           timer.cancel();
           if (!mounted) return;
           setState(() {
+            if (jsonResponse['saldo'] != null) {
+              _saldoAtual = Map<String, dynamic>.from(jsonResponse['saldo']);
+            }
             _resultado = jsonResponse;
             _isLoading = false;
             _statusProgresso = null;
@@ -375,6 +402,9 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
           timer.cancel();
           if (!mounted) return;
           setState(() {
+            if (jsonResponse['saldo'] != null) {
+              _saldoAtual = Map<String, dynamic>.from(jsonResponse['saldo']);
+            }
             _erro = jsonResponse['erro'] ?? 'Falha ao consultar a Relinq.';
             _isLoading = false;
             _statusProgresso = null;
@@ -417,6 +447,45 @@ class _TelaAnalisadorState extends State<TelaAnalisador> {
           ),
         ),
         actions: [
+          if (_saldoAtual != null && _saldoAtual!['ilimitado'] != true)
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: ((_saldoAtual!['saldo_restante'] ?? 0) >= 10.49)
+                    ? Colors.green.shade50
+                    : Colors.red.shade50,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: ((_saldoAtual!['saldo_restante'] ?? 0) >= 10.49)
+                      ? Colors.green.shade600
+                      : Colors.red.shade600,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 16,
+                    color: ((_saldoAtual!['saldo_restante'] ?? 0) >= 10.49)
+                        ? Colors.green.shade800
+                        : Colors.red.shade800,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'R\$${((_saldoAtual!['saldo_restante'] ?? 0) as num).toStringAsFixed(2).replaceAll('.', ',')} em saldo restante',
+                    style: TextStyle(
+                      color: ((_saldoAtual!['saldo_restante'] ?? 0) >= 10.49)
+                          ? Colors.green.shade900
+                          : Colors.red.shade900,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (ehAdmin)
             TextButton.icon(
               onPressed: () {
